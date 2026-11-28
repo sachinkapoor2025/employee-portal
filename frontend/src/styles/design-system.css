@@ -2582,6 +2582,83 @@ button:disabled.dgv-btn {
   margin-top: 16px;
 }
 
+.dgv-attendance-alloc {
+  margin-top: 12px;
+}
+
+.dgv-attendance-alloc__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.dgv-attendance-alloc__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 140px auto;
+  gap: 8px;
+  align-items: end;
+  margin-top: 8px;
+}
+
+.dgv-billing-range {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  margin: 16px 0;
+}
+
+.dgv-billing-project {
+  min-width: 220px;
+}
+
+.dgv-billing-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.dgv-billing-metric {
+  border: 1px solid var(--dgv-border);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.dgv-billing-metric strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 18px;
+}
+
+.dgv-billing-chart {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 20px;
+}
+
+.dgv-billing-chart__row {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.dgv-billing-chart__bar {
+  height: 10px;
+  background: var(--dgv-border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.dgv-billing-chart__bar span {
+  display: block;
+  height: 100%;
+  background: var(--dgv-text);
+}
+
 @media (max-width: 1099px) {
   .dgv-attendance-taker__grid,
   .dgv-attendance-taker__locked {
@@ -2598,6 +2675,11 @@ button:disabled.dgv-btn {
   .dgv-attendance-taker__locked,
   .dgv-attendance-taker__meta {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dgv-attendance-alloc__row,
+  .dgv-billing-chart__row {
+    grid-template-columns: 1fr;
   }
 
   .dgv-attendance-taker__actions {

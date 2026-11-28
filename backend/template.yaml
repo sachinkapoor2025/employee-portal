@@ -478,6 +478,24 @@ Resources:
             Path: /attendance
             Method: GET
             RestApiId: !Ref ApiGateway
+        BillableProjectsGetApi:
+          Type: Api
+          Properties:
+            Path: /attendance/billable-projects
+            Method: GET
+            RestApiId: !Ref ApiGateway
+        ProjectBillingProjectsGetApi:
+          Type: Api
+          Properties:
+            Path: /admin/project-billing/projects
+            Method: GET
+            RestApiId: !Ref ApiGateway
+        ProjectBillingGetApi:
+          Type: Api
+          Properties:
+            Path: /admin/project-billing
+            Method: GET
+            RestApiId: !Ref ApiGateway
         AdminAttendanceActivityApi:
           Type: Api
           Properties:

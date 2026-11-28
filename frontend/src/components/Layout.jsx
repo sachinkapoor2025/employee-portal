@@ -32,6 +32,7 @@ import {
   Construction,
   Building2,
   Bot,
+  Receipt,
 } from "lucide-react";
 import {
   logout,
@@ -41,7 +42,7 @@ import {
   getLoggedInEmail,
   PORTAL_ROLE_KEY,
 } from "../services/auth";
-import { canManageCostRates } from "../constants/roles";
+import { canManageCostRates, canViewCostingReports } from "../constants/roles";
 import { fetchLeaveNotifications, markNotificationRead, markAllNotificationsRead, fetchDocumentNotificationFeed, markDocumentNotificationsSeen } from "../services/api";
 import {
   isZoneNotification,
@@ -102,6 +103,12 @@ const ADMIN_NAV_SECTIONS = [
       { label: "Blockers", path: "/admin/blockers", icon: Construction },
       { label: "Projects", path: "/admin/projects", icon: FolderKanban },
       {
+        label: "Project Billing",
+        path: "/admin/project-billing",
+        icon: Receipt,
+        costingViewerOnly: true,
+      },
+      {
         label: "Attendance",
         path: "/admin/attendance-activity",
         icon: ClipboardList,
@@ -132,9 +139,11 @@ const ADMIN_NAV_SECTIONS = [
 const ADMIN_NAV_FLAT = ADMIN_NAV_SECTIONS.flatMap((s) => s.items);
 
 function visibleAdminItems(items, actorRole) {
-  return items.filter(
-    (item) => !item.superAdminOnly || canManageCostRates(actorRole)
-  );
+  return items.filter((item) => {
+    if (item.superAdminOnly && !canManageCostRates(actorRole)) return false;
+    if (item.costingViewerOnly && !canViewCostingReports(actorRole)) return false;
+    return true;
+  });
 }
 
 function isActivePath(pathname, path) {

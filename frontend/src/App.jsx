@@ -46,8 +46,9 @@ import ManageDepartments from "./pages/Admin/ManageDepartments";
 import DepartmentDetail from "./pages/Admin/DepartmentDetail";
 import CostRates from "./pages/Admin/CostRates";
 import ProjectCosting from "./pages/Admin/ProjectCosting";
+import ProjectBilling from "./pages/Admin/ProjectBilling";
 import DgvAiOs from "./pages/Admin/DgvAiOs";
-import { canManageCostRates } from "./constants/roles";
+import { canManageCostRates, canViewCostingReports } from "./constants/roles";
 import { PORTAL_ROLE_KEY } from "./services/auth";
 import Leave from "./pages/Leave";
 import MyActivity from "./pages/MyActivity";
@@ -82,6 +83,17 @@ function RequireAuth({ children, adminOnly = false }) {
       {children}
     </ConsentGate>
   );
+}
+
+function RequireCostingViewer({ children }) {
+  const portalRole =
+    typeof localStorage !== "undefined"
+      ? localStorage.getItem(PORTAL_ROLE_KEY)
+      : "";
+  if (!canViewCostingReports(portalRole)) {
+    return <Navigate to="/admin/dashboard" replace />;
+  }
+  return children;
 }
 
 function RequireSuperAdmin({ children }) {
@@ -443,6 +455,16 @@ export default function App() {
           element={
             <RequireAuth adminOnly>
               <ProjectCosting />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/admin/project-billing"
+          element={
+            <RequireAuth adminOnly>
+              <RequireCostingViewer>
+                <ProjectBilling />
+              </RequireCostingViewer>
             </RequireAuth>
           }
         />

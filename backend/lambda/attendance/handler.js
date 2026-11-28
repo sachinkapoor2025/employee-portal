@@ -8,6 +8,7 @@ const {
   PutCommand,
   QueryCommand,
   ScanCommand,
+  TransactWriteCommand,
 } = require("@aws-sdk/lib-dynamodb");
 const { isSuperAdminRole } = require("../common/roles");
 const { companyTodayKey } = require("../common/shiftWindows");
@@ -28,6 +29,14 @@ const {
   consumeWeekOffEntitlement,
   isTransactionConflict,
 } = require("../common/weekOffEntitlement");
+const {
+  ALLOCATION_WORKING_ONLY,
+  visibleAllocations,
+  listBillableProjects,
+  prepareWorkingAllocations,
+  handleListBillingProjects,
+  handleGetProjectBilling,
+} = require("./projectBilling");
 
 let ddb = DynamoDBDocumentClient.from(
   new DynamoDBClient({ region: process.env.AWS_REGION })
@@ -77,8 +86,16 @@ function isWeekOffClaimItem(item) {
   return String(item?.SK || "").startsWith("WEEKOFF#");
 }
 
+function isBillingItem(item) {
+  return (
+    item?.type === "PROJECT_BILLING" ||
+    String(item?.SK || "").startsWith("BILL#")
+  );
+}
+
 function toPublicRecord(item) {
-  if (!item || isWeekOffClaimItem(item)) return null;
+  if (!item || isWeekOffClaimItem(item) || isBillingItem(item)) return null;
+  const allocations = visibleAllocations(item);
   const email = recordEmail(item);
   return {
     attendanceId: item.attendanceId || null,
@@ -114,6 +131,7 @@ function toPublicRecord(item) {
     actualCheckOutTime: item.actualCheckOutTime || null,
     workedBeyondShift: item.workedBeyondShift ?? null,
     workedBeyondReason: item.workedBeyondReason || null,
+    ...(allocations.length ? { projectAllocations: allocations } : {}),
   };
 }
 
@@ -186,7 +204,9 @@ async function queryAttendanceByEmail(email) {
       ExpressionAttributeValues: { ":pk": email },
     })
   );
-  return (result.Items || []).filter((item) => !isWeekOffClaimItem(item));
+  return (result.Items || []).filter(
+    (item) => !isWeekOffClaimItem(item) && !isBillingItem(item)
+  );
 }
 
 async function enrichRecords(records) {
@@ -311,6 +331,62 @@ exports.handler = async (event) => {
 
     if (!user.email) {
       return json(401, { error: "Unauthorized" });
+    }
+
+    if (method === "GET" && path.includes("/attendance/billable-projects")) {
+      const blocked = await attendanceExemptResponse(user.email);
+      if (blocked) return blocked;
+      const projects = await listBillableProjects(ddb, process.env.WORK_TABLE);
+      const qs = event.queryStringParameters || {};
+      const workPeriod = resolveWorkPeriod({ workPeriod: qs.workPeriod });
+      let requiredHours = null;
+      if (workPeriod) {
+        const assignment = await loadCurrentAssignedShift(
+          ddb,
+          process.env.WORK_TABLE,
+          user.email
+        );
+        const todayKey = companyTodayKey(new Date(nowMs()));
+        const eligibility = assignment
+          ? workPeriodEligibility(assignment, workPeriod)
+          : { ok: false };
+        if (assignment && eligibility.ok) {
+          const snapshot = buildWorkingAttendanceShift(assignment, {
+            dateKey: todayKey,
+            workPeriod,
+            submittedMs: nowMs(),
+          });
+          if (snapshot) {
+            requiredHours = formatWorkingTime(
+              snapshot.checkInTime,
+              snapshot.checkOutTime
+            ).hours;
+          }
+        }
+      }
+      return json(200, { projects, requiredHours });
+    }
+
+    if (method === "GET" && path.includes("/admin/project-billing/projects")) {
+      const result = await handleListBillingProjects({
+        user,
+        ddb,
+        workTable: process.env.WORK_TABLE,
+        accessTable: process.env.USER_ACCESS_TABLE,
+      });
+      return json(result.statusCode, result.body);
+    }
+
+    if (method === "GET" && path.includes("/admin/project-billing")) {
+      const result = await handleGetProjectBilling({
+        user,
+        ddb,
+        tableName: process.env.ATTENDANCE_TABLE,
+        workTable: process.env.WORK_TABLE,
+        accessTable: process.env.USER_ACCESS_TABLE,
+        query: event.queryStringParameters || {},
+      });
+      return json(result.statusCode, result.body);
     }
 
     // =====================================================
@@ -630,6 +706,14 @@ exports.handler = async (event) => {
         if (!EMPLOYEE_STATUSES.has(status)) {
           return json(400, { error: "Invalid attendance status." });
         }
+        const workingRequest = status === "Working";
+        if (
+          !workingRequest &&
+          Array.isArray(entry.projectAllocations) &&
+          entry.projectAllocations.length > 0
+        ) {
+          return json(400, { error: ALLOCATION_WORKING_ONLY });
+        }
 
         const existing = await getDayRecord(user.email, todayKey);
         const working = status === "Working";
@@ -781,6 +865,24 @@ exports.handler = async (event) => {
           ),
         };
 
+        let billingItems = [];
+        if (working) {
+          const prepared = await prepareWorkingAllocations({
+            ddb,
+            tableName: process.env.WORK_TABLE,
+            email: user.email,
+            allocations: entry.projectAllocations,
+            expectedHours: hours,
+            date: todayKey,
+            nowIso,
+            employeeName: item.employeeName,
+            employeeId: item.employeeId,
+          });
+          if (!prepared.ok) return json(400, { error: prepared.error });
+          item.projectAllocations = prepared.publicAllocations;
+          billingItems = prepared.billingItems;
+        }
+
         try {
           if (status === "WeeklyOff") {
             await consumeWeekOffEntitlement(ddb, {
@@ -798,6 +900,27 @@ exports.handler = async (event) => {
                 },
               ],
             });
+          } else if (working) {
+            await ddb.send(
+              new TransactWriteCommand({
+                TransactItems: [
+                  {
+                    Put: {
+                      TableName: process.env.ATTENDANCE_TABLE,
+                      Item: item,
+                      ConditionExpression: "attribute_not_exists(submittedAt)",
+                    },
+                  },
+                  ...billingItems.map((bill) => ({
+                    Put: {
+                      TableName: process.env.ATTENDANCE_TABLE,
+                      Item: bill,
+                      ConditionExpression: "attribute_not_exists(PK)",
+                    },
+                  })),
+                ],
+              })
+            );
           } else {
             await putFirstEmployeeSubmission(item);
           }
@@ -851,8 +974,9 @@ exports.handler = async (event) => {
       );
 
       const attendance = (result.Items || [])
-        .filter((item) => !isWeekOffClaimItem(item))
+        .filter((item) => !isWeekOffClaimItem(item) && !isBillingItem(item))
         .map((item) => ({
+        projectAllocations: visibleAllocations(item),
         date: item.SK || item.date,
         status: item.status || null,
         hours: item.hours ?? null,

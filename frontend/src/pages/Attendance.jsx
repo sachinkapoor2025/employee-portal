@@ -6,6 +6,7 @@ import { pageCard, pageTitle, colors } from "../theme";
 import {
   fetchAttendance as fetchAttendanceApi,
   fetchEmployeeShift,
+  fetchBillableProjects,
   saveAttendance,
   attendanceCheckOut,
   fetchWeekOffState,
@@ -107,6 +108,28 @@ function formatHm(hhmm) {
   return Number.isFinite(d.getTime()) ? formatClock(d.toISOString()) : hhmm;
 }
 
+function allocationCents(raw) {
+  const text = String(raw ?? "").trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) return null;
+  const cents = Math.round(Number(text) * 100);
+  return cents > 0 ? cents : null;
+}
+
+function projectChoices(projects, rows, rowId) {
+  const taken = new Set(
+    rows
+      .filter((row) => row.id !== rowId && row.projectId)
+      .map((row) => row.projectId)
+  );
+  return (projects || []).filter((project) => !taken.has(project.projectId));
+}
+
+function projectTypeChoiceLabel(projectType) {
+  if (projectType === "EXTERNAL") return "External";
+  if (projectType === "INTERNAL") return "Internal";
+  return "";
+}
+
 function workPeriodLabel(record) {
   if (record?.workPeriod && WORK_PERIOD_LABELS[record.workPeriod]) {
     return WORK_PERIOD_LABELS[record.workPeriod];
@@ -189,6 +212,14 @@ function recordFromApi(item) {
     workedBeyondShift: item.workedBeyondShift ?? null,
     workedBeyondReason: item.workedBeyondReason || null,
     reason: item.reason || null,
+    projectAllocations: Array.isArray(item.projectAllocations)
+      ? item.projectAllocations.map((row) => ({
+          projectId: row.projectId,
+          projectName: row.projectName || null,
+          projectType: row.projectType || null,
+          hours: row.hours,
+        }))
+      : [],
     submittedAt: item.submittedAt || null,
     checkInTime: item.checkInTime || null,
     checkOutTime: item.checkOutTime || null,
@@ -250,6 +281,13 @@ export default function Attendance() {
 
   const [status, setStatus] = useState("");
   const [workPeriod, setWorkPeriod] = useState("");
+  const [billableProjects, setBillableProjects] = useState([]);
+  const [requiredHours, setRequiredHours] = useState(null);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectRows, setProjectRows] = useState([
+    { id: 1, projectId: "", hours: "" },
+  ]);
+  const [rowSeed, setRowSeed] = useState(2);
 
   const todayRecord = attendanceData[todayKey] || {};
   const submitted = !!todayRecord.submittedAt;
@@ -367,6 +405,36 @@ export default function Attendance() {
   }, [loadWeekOff]);
 
   useEffect(() => {
+    if (status !== "Working" || !workPeriod) {
+      setBillableProjects([]);
+      setRequiredHours(null);
+      return undefined;
+    }
+    let cancelled = false;
+    setProjectsLoading(true);
+    fetchBillableProjects(workPeriod)
+      .then((res) => {
+        if (cancelled) return;
+        setBillableProjects(Array.isArray(res?.projects) ? res.projects : []);
+        setRequiredHours(
+          typeof res?.requiredHours === "number" ? res.requiredHours : null
+        );
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setBillableProjects([]);
+        setRequiredHours(null);
+        setFormError(err?.message || "Unable to load projects.");
+      })
+      .finally(() => {
+        if (!cancelled) setProjectsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [status, workPeriod]);
+
+  useEffect(() => {
     if (assignmentAllowsHalfDay(assignedShift)) return;
     setWorkPeriod((prev) =>
       prev === "FIRST_HALF" || prev === "SECOND_HALF" ? "FULL_DAY" : prev
@@ -436,6 +504,25 @@ export default function Attendance() {
         alert("Please select Full Day, First Half, or Second Half.");
         return;
       }
+      if (requiredHours == null) {
+        setFormError("Shift hours are not available for this working type.");
+        return;
+      }
+      const chosen = projectRows.map((row) => row.projectId).filter(Boolean);
+      if (new Set(chosen).size !== projectRows.length || chosen.length !== projectRows.length) {
+        alert("Select each project once.");
+        return;
+      }
+      const cents = projectRows.map((row) => allocationCents(row.hours));
+      if (cents.some((value) => value == null)) {
+        alert("Enter allocated hours for every project.");
+        return;
+      }
+      const allocated = cents.reduce((sum, value) => sum + value, 0);
+      if (allocated !== Math.round(requiredHours * 100)) {
+        alert(`Allocated hours must equal the shift hours (${requiredHours}).`);
+        return;
+      }
     }
 
     const payload = {
@@ -444,6 +531,10 @@ export default function Attendance() {
     };
     if (status === "Working") {
       payload.workPeriod = workPeriod;
+      payload.projectAllocations = projectRows.map((row) => ({
+        projectId: row.projectId,
+        hours: allocationCents(row.hours) / 100,
+      }));
     } else if (status === "Leave") {
       payload.reason = "Leave";
     } else if (status === "Holiday") {
@@ -599,6 +690,20 @@ export default function Attendance() {
                       ✓ {lockedShiftName || "—"}
                     </div>
                   </div>
+                  {Array.isArray(todayRecord.projectAllocations) &&
+                  todayRecord.projectAllocations.length ? (
+                    <div style={{ gridColumn: "1 / -1" }}>
+                      <div className="dgv-attendance-taker__label">Projects</div>
+                      <div className="dgv-attendance-taker__value">
+                        {todayRecord.projectAllocations
+                          .map(
+                            (row) =>
+                              `${row.projectName || row.projectId} · ${row.hours}h`
+                          )
+                          .join(", ")}
+                      </div>
+                    </div>
+                  ) : null}
                   <div>
                     <div className="dgv-attendance-taker__label">Shift Timing</div>
                     <div className="dgv-attendance-taker__value">{lockedTiming}</div>
@@ -701,8 +806,123 @@ export default function Attendance() {
                   ) : (
                     <p className="dgv-attendance-taker__hint">
                       Shift timing comes from your Admin-assigned shift.
+                      {requiredHours != null
+                        ? ` Allocate ${requiredHours} hours across projects.`
+                        : ""}
                     </p>
                   )}
+                  <div className="dgv-attendance-alloc">
+                    <div className="dgv-attendance-alloc__head">
+                      <span className="dgv-attendance-taker__label">Projects</span>
+                      <button
+                        type="button"
+                        className="dgv-btn dgv-btn--outline"
+                        onClick={() => {
+                          setProjectRows((rows) => [
+                            ...rows,
+                            { id: rowSeed, projectId: "", hours: "" },
+                          ]);
+                          setRowSeed((value) => value + 1);
+                          setFormError("");
+                        }}
+                        disabled={
+                          projectsLoading ||
+                          projectRows.length >= billableProjects.length
+                        }
+                      >
+                        + Add project
+                      </button>
+                    </div>
+                    {projectRows.map((row) => {
+                      const choices = projectChoices(
+                        billableProjects,
+                        projectRows,
+                        row.id
+                      );
+                      const selected = billableProjects.find(
+                        (project) => project.projectId === row.projectId
+                      );
+                      const options = selected
+                        ? [
+                            selected,
+                            ...choices.filter(
+                              (project) => project.projectId !== selected.projectId
+                            ),
+                          ]
+                        : choices;
+                      return (
+                        <div className="dgv-attendance-alloc__row" key={row.id}>
+                          <label className="dgv-attendance-taker__field">
+                            <span className="dgv-attendance-taker__label">
+                              Project
+                            </span>
+                            <select
+                              className="dgv-select"
+                              aria-label="Project"
+                              value={row.projectId}
+                              disabled={projectsLoading || workingBlocked}
+                              onChange={(event) => {
+                                const projectId = event.target.value;
+                                setProjectRows((rows) =>
+                                  rows.map((item) =>
+                                    item.id === row.id ? { ...item, projectId } : item
+                                  )
+                                );
+                                setFormError("");
+                              }}
+                            >
+                              <option value="">Select a project</option>
+                              {options.map((project) => (
+                                <option
+                                  key={project.projectId}
+                                  value={project.projectId}
+                                >
+                                  {project.name} (
+                                  {projectTypeChoiceLabel(project.projectType)})
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="dgv-attendance-taker__field">
+                            <span className="dgv-attendance-taker__label">
+                              Hours
+                            </span>
+                            <input
+                              className="dgv-input"
+                              aria-label="Allocated hours"
+                              inputMode="decimal"
+                              value={row.hours}
+                              disabled={workingBlocked}
+                              onChange={(event) => {
+                                const hours = event.target.value;
+                                setProjectRows((rows) =>
+                                  rows.map((item) =>
+                                    item.id === row.id ? { ...item, hours } : item
+                                  )
+                                );
+                                setFormError("");
+                              }}
+                            />
+                          </label>
+                          {projectRows.length > 1 ? (
+                            <button
+                              type="button"
+                              className="dgv-btn dgv-btn--outline"
+                              onClick={() =>
+                                setProjectRows((rows) =>
+                                  rows.filter((item) => item.id !== row.id)
+                                )
+                              }
+                            >
+                              Remove
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </>
               ) : formError ? (
                 <p className="dgv-attendance-taker__hint" role="alert">

@@ -79,8 +79,48 @@ function createFakeDdb({ access = {}, attendance = {}, work = {} } = {}) {
   };
 }
 
+function billingCatalog(email) {
+  return {
+    [`USER#${email}|COST_RATES`]: {
+      PK: `USER#${email}`,
+      SK: "COST_RATES",
+      type: "EMPLOYEE_COST_RATES",
+      email,
+      status: "ACTIVE",
+      internalHourlyRate: 10,
+      externalHourlyRate: 25,
+      designationId: null,
+    },
+    "ENTITY#PROJECT|PROJECT#portal": {
+      PK: "ENTITY#PROJECT",
+      SK: "PROJECT#portal",
+      projectId: "portal",
+      name: "Portal",
+      projectType: "INTERNAL",
+      status: "ACTIVE",
+    },
+  };
+}
+
+function allocationHours(email, entry) {
+  const period = String(entry.workPeriod || entry.dayType || "");
+  const night = String(email).includes("night");
+  if (
+    period === "FIRST_HALF" ||
+    period === "Half Day" ||
+    period === "First Half"
+  ) {
+    return night ? 4 : 4.5;
+  }
+  if (period === "SECOND_HALF" || period === "Second Half") {
+    return night ? 4 : 4.5;
+  }
+  return night ? 8 : 9;
+}
+
 function morningAssignment(email) {
   return {
+    ...billingCatalog(email),
     [`USER#${email}|SHIFT#CURRENT`]: {
       PK: `USER#${email}`,
       SK: "SHIFT#CURRENT",
@@ -96,6 +136,7 @@ function morningAssignment(email) {
 
 function splitAssignment(email, extra = {}) {
   return {
+    ...billingCatalog(email),
     [`USER#${email}|SHIFT#CURRENT`]: {
       PK: `USER#${email}`,
       SK: "SHIFT#CURRENT",
@@ -115,6 +156,7 @@ function splitAssignment(email, extra = {}) {
 
 function overnightSplitAssignment(email) {
   return {
+    ...billingCatalog(email),
     [`USER#${email}|SHIFT#CURRENT`]: {
       PK: `USER#${email}`,
       SK: "SHIFT#CURRENT",
@@ -132,10 +174,21 @@ function overnightSplitAssignment(email) {
 }
 
 function postEvent(email, body, groups = ["Admin"]) {
+  let payload = body;
+  if (Array.isArray(body) && body[0]?.status === "Working" && body[0].projectAllocations === undefined) {
+    payload = [
+      {
+        ...body[0],
+        projectAllocations: [
+          { projectId: "portal", hours: allocationHours(email, body[0]) },
+        ],
+      },
+    ];
+  }
   return {
     path: "/attendance",
     httpMethod: "POST",
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
     requestContext: {
       authorizer: {
         claims: {

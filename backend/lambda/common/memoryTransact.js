@@ -51,6 +51,19 @@ function applyTransactWrite(input, tableStores) {
 
 function queryStore(store, input) {
   const values = input?.ExpressionAttributeValues || {};
+  if (input?.IndexName === "DateIndex") {
+    const gsiPk = values[":pk"];
+    const start = values[":start"];
+    const end = values[":end"];
+    return Object.values(store || {}).filter((row) => {
+      if (!row || row.GSI1PK !== gsiPk) return false;
+      if (start != null && end != null) {
+        const sk = String(row.GSI1SK || "");
+        return sk >= String(start) && sk <= String(end);
+      }
+      return true;
+    });
+  }
   const pk = values[":pk"];
   const start = values[":start"];
   const end = values[":end"];

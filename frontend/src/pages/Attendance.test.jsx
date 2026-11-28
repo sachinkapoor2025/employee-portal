@@ -17,6 +17,7 @@ jest.mock("../services/auth", () => ({
 jest.mock("../services/api", () => ({
   fetchAttendance: jest.fn(),
   fetchEmployeeShift: jest.fn(),
+  fetchBillableProjects: jest.fn(),
   saveAttendance: jest.fn(),
   attendanceCheckOut: jest.fn(),
   fetchWeekOffState: jest.fn(),
@@ -28,6 +29,7 @@ import Attendance from "./Attendance";
 import {
   fetchAttendance,
   fetchEmployeeShift,
+  fetchBillableProjects,
   saveAttendance,
   attendanceCheckOut,
   fetchWeekOffState,
@@ -59,6 +61,14 @@ beforeEach(() => {
   getLoggedInEmail.mockReturnValue("doer@mydgv.com");
   fetchAttendance.mockResolvedValue([]);
   fetchEmployeeShift.mockResolvedValue(ASSIGNED);
+  fetchBillableProjects.mockImplementation(async (workPeriod) => ({
+    projects: [
+      { projectId: "portal", name: "Portal", projectType: "INTERNAL" },
+      { projectId: "client", name: "Client Site", projectType: "EXTERNAL" },
+    ],
+    requiredHours:
+      workPeriod === "FIRST_HALF" || workPeriod === "SECOND_HALF" ? 4.5 : 9,
+  }));
   fetchWeekOffState.mockResolvedValue({
     weekStart: "2026-09-28",
     weekEnd: "2026-10-04",
@@ -81,6 +91,14 @@ beforeEach(() => {
 
 function todayKey() {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+async function fillProjectHours(hours) {
+  const project = await screen.findByRole("combobox", { name: "Project" });
+  await userEvent.selectOptions(project, "portal");
+  const input = screen.getByRole("textbox", { name: "Allocated hours" });
+  await userEvent.clear(input);
+  await userEvent.type(input, hours);
 }
 
 function assertNoEmployeeTiming() {
@@ -128,6 +146,7 @@ test("shows assigned shift read-only and Working Full Day submits workPeriod", a
   );
   expect(screen.queryByRole("button", { name: "First Half" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Second Half" })).not.toBeInTheDocument();
+  await fillProjectHours("9");
 
   await userEvent.click(screen.getByRole("button", { name: "Submit Attendance" }));
 
@@ -135,6 +154,7 @@ test("shows assigned shift read-only and Working Full Day submits workPeriod", a
   const payload = saveAttendance.mock.calls[0][0][0];
   expect(payload.status).toBe("Working");
   expect(payload.workPeriod).toBe("FULL_DAY");
+  expect(payload.projectAllocations).toEqual([{ projectId: "portal", hours: 9 }]);
   expect(payload.shift).toBeUndefined();
   expect(await screen.findByText(/Working \/ Full Day/)).toBeInTheDocument();
   assertNoEmployeeTiming();
@@ -170,6 +190,7 @@ test("First Half and Second Half submit the Stage 2A workPeriod values", async (
   await screen.findByText("Morning Shift");
   await userEvent.click(screen.getByRole("button", { name: "Working" }));
   await userEvent.click(screen.getByRole("button", { name: "First Half" }));
+  await fillProjectHours("4.5");
   await userEvent.click(screen.getByRole("button", { name: "Submit Attendance" }));
   await waitFor(() => expect(saveAttendance).toHaveBeenCalled());
   expect(saveAttendance.mock.calls[0][0][0].workPeriod).toBe("FIRST_HALF");
@@ -194,6 +215,7 @@ test("First Half and Second Half submit the Stage 2A workPeriod values", async (
   await screen.findByText("Morning Shift");
   await userEvent.click(screen.getByRole("button", { name: "Working" }));
   await userEvent.click(screen.getByRole("button", { name: "Second Half" }));
+  await fillProjectHours("4.5");
   await userEvent.click(screen.getByRole("button", { name: "Submit Attendance" }));
   await waitFor(() => expect(saveAttendance).toHaveBeenCalled());
   expect(saveAttendance.mock.calls[0][0][0].workPeriod).toBe("SECOND_HALF");

@@ -964,6 +964,24 @@ export const fetchAttendance = (startDate, endDate, email) => {
 export const saveAttendance = (records) =>
   api("/attendance", "POST", records);
 
+export const fetchBillableProjects = (workPeriod) => {
+  const qs = new URLSearchParams();
+  if (workPeriod) qs.set("workPeriod", workPeriod);
+  const query = qs.toString();
+  return api(
+    `/attendance/billable-projects${query ? `?${query}` : ""}`,
+    "GET"
+  );
+};
+
+export const fetchBillingProjects = () =>
+  api("/admin/project-billing/projects", "GET");
+
+export const fetchProjectBilling = (projectId, startDate, endDate) => {
+  const qs = new URLSearchParams({ projectId, startDate, endDate });
+  return api(`/admin/project-billing?${qs.toString()}`, "GET");
+};
+
 /** Server-authoritative check-in; client timestamps are ignored. */
 export const attendanceCheckIn = ({ date } = {}) =>
   api("/attendance", "POST", { action: "checkIn", date });

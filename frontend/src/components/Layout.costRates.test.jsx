@@ -52,6 +52,7 @@ test("Super Admin sees Cost Rates under People", async () => {
   render(<Layout>page</Layout>);
   await waitFor(() => expect(fetchLeaveNotifications).toHaveBeenCalled());
   expect(screen.getByRole("button", { name: "Cost Rates" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Project Billing" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Employees" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Shifts" })).toBeInTheDocument();
 });
@@ -61,6 +62,15 @@ test("Admin sees Departments and does not see Cost Rates", async () => {
   render(<Layout>page</Layout>);
   await waitFor(() => expect(fetchLeaveNotifications).toHaveBeenCalled());
   expect(screen.queryByRole("button", { name: "Cost Rates" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Project Billing" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Departments" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Employees" })).toBeInTheDocument();
+});
+
+test("Manager does not see Project Billing", async () => {
+  localStorage.setItem("portalRole", "MANAGER");
+  render(<Layout>page</Layout>);
+  await waitFor(() => expect(fetchLeaveNotifications).toHaveBeenCalled());
+  expect(screen.queryByRole("button", { name: "Project Billing" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Cost Rates" })).not.toBeInTheDocument();
 });
